@@ -165,14 +165,14 @@
         /* Шутер */
         #shooter-canvas {
             width: 100%; 
-            height: 70vh; /* УВЕЛИЧЕННАЯ ВЫСОТА */
+            height: 70vh; 
             display: block;
             background: #0a0b1a; 
             border: 2px solid #00ff88; 
             border-radius: 12px;
             touch-action: none; 
             margin-top: 25px;
-            object-fit: fill; /* Растягивает картинку */
+            object-fit: fill; 
         }
         
         .shooter-ui-top {
@@ -222,12 +222,31 @@
             max-width: 80vw;
         }
 
-        .shooter-stats-grid {
-            display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+        .shooter-stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+        @media (max-width: 360px) { .shooter-stats-grid { grid-template-columns: 1fr; } }
+
+        /* ТАПАЛКА */
+        .tapper-energy-bar {
+            width: 80%; height: 12px; background: #333; border-radius: 6px; 
+            margin: 10px auto; overflow: hidden; border: 1px solid #555;
         }
-        @media (max-width: 360px) {
-            .shooter-stats-grid { grid-template-columns: 1fr; }
+        .tapper-energy-fill {
+            height: 100%; background: #00ff88; width: 100%; transition: width 0.2s ease;
         }
+        #pigeon-container {
+            position: relative; width: 220px; height: 220px; cursor: pointer; user-select: none;
+            margin: 20px 0; transition: transform 0.1s;
+        }
+        #pigeon-img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; filter: drop-shadow(0 10px 20px rgba(0,0,0,0.5)); }
+        .tapper-upgrades { display: flex; gap: 10px; width: 100%; margin-top: 15px; }
+        .tapper-upgrades .btn { font-size: 12px; padding: 12px; margin-bottom: 0; }
+        
+        @keyframes tapPop {
+            0% { transform: scale(1); }
+            50% { transform: scale(0.85); }
+            100% { transform: scale(1); }
+        }
+        .tap-anim { animation: tapPop 0.1s ease; }
     </style>
 </head>
 <body>
@@ -248,6 +267,7 @@
             <button class="btn btn-primary" onclick="switchPage('page-roulette')" style="background: linear-gradient(135deg, #ff4444, #aa0000);">🎡 Рулетка</button>
             <button class="btn btn-secondary" onclick="switchPage('page-snake')">🐍 Играть в Змейку</button>
             <button class="btn btn-secondary" onclick="switchPage('page-shooter')" style="background: linear-gradient(135deg, #ff00ff, #8800aa); color: #fff;">🚀 Космический Шутер</button>
+            <button class="btn btn-secondary" onclick="switchPage('page-tapper')" style="background: linear-gradient(135deg, #00ffff, #0088aa); color: #000; font-weight: 800;">🐦 Тапалка (Голубь)</button>
             <button class="btn btn-close" onclick="tg.close()">Закрыть</button>
         </div>
     </div>
@@ -374,6 +394,34 @@
         <button class="btn btn-secondary" style="margin-top: 12px;" onclick="switchPage('page-profile')">⬅ Назад</button>
     </div>
 
+    <!-- ТАПАЛКА (ГОЛУБЬ) -->
+    <div id="page-tapper" class="page">
+        <div class="balance-display">
+            <div class="label">Монеты тапалки</div>
+            <div class="value" id="tapper-balance" style="color: #00ffff;">0</div>
+        </div>
+        
+        <div style="width: 100%; text-align: center;">
+            <div style="color: #fff; font-size: 12px;">Энергия: <span id="tapper-energy">1000</span> / <span id="tapper-max-energy">1000</span></div>
+            <div class="tapper-energy-bar">
+                <div class="tapper-energy-fill" id="energy-bar"></div>
+            </div>
+        </div>
+
+        <div id="pigeon-container">
+            <img src="https://img.icons8.com/color/480/pigeon.png" id="pigeon-img">
+        </div>
+
+        <button class="btn btn-primary" onclick="withdrawTapper()" style="background: linear-gradient(135deg, #f1c40f, #d4ac0d); color: #000;">💰 Вывести в баланс бота</button>
+        
+        <div class="tapper-upgrades">
+            <button class="btn btn-secondary" onclick="upgradeTapper('tap')">Улучшить тап<br><span style="color: var(--gold);">Цена: <span id="price-tap">100</span></span></button>
+            <button class="btn btn-secondary" onclick="upgradeTapper('passive')">Пассивный доход<br><span style="color: var(--gold);">Цена: <span id="price-passive">500</span></span></button>
+        </div>
+
+        <button class="btn btn-secondary" style="margin-top: 15px;" onclick="switchPage('page-profile')">⬅ Назад</button>
+    </div>
+
     <script>
         const tg = window.Telegram?.WebApp;
         let user = null;
@@ -381,12 +429,20 @@
 
         const API_BASE_URL = "https://goofiness-equator-velvet.ngrok-free.dev";
         let casinoBalance = 0;
+        
+        // --- ИНИЦИАЛИЗАЦИЯ ТАПАЛКИ (глобальные переменные) ---
+        let tapperData = { balance: 0, energy: 1000, max_energy: 1000, tap_power: 1, passive_income: 0 };
+        let tapperPrices = { tap: 100, passive: 500 };
+        let isTapperInit = false;
 
         function switchPage(pageId) {
             document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
             document.getElementById(pageId).classList.add('active');
             if (pageId === 'page-snake') { startSnakeGame(); } else { stopSnakeGame(); }
             if (pageId === 'page-shooter') { shooterStart(); } else { shooterStop(); }
+            
+            // При переходе на тапалку инициализируем её
+            if (pageId === 'page-tapper' && !isTapperInit) { initTapper(); }
         }
 
         if (user) {
@@ -414,6 +470,108 @@
                 headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
                 body: JSON.stringify({ user_id: userId, amount: amount })
             }).then(() => { if(callback) callback(); }).catch(err => console.error(err));
+        }
+
+        // ==================== ТАПАЛКА ЛОГИКА ====================
+        async function initTapper() {
+            if (!user) return;
+            try {
+                const res = await fetch(`${API_BASE_URL}/api/tapper/${user.id}?v=${Date.now()}`, { headers: { 'ngrok-skip-browser-warning': 'true' } });
+                const data = await res.json();
+                if (data.status === "ok") {
+                    tapperData = data;
+                    updateTapperUI();
+                    isTapperInit = true;
+                }
+            } catch(e) { console.error("Tapper init error:", e); }
+        }
+
+        function updateTapperUI() {
+            document.getElementById('tapper-balance').innerText = tapperData.balance.toLocaleString('ru-RU');
+            document.getElementById('tapper-energy').innerText = Math.floor(tapperData.energy);
+            document.getElementById('tapper-max-energy').innerText = tapperData.max_energy;
+            document.getElementById('price-tap').innerText = tapperPrices.tap;
+            document.getElementById('price-passive').innerText = tapperPrices.passive;
+            
+            const percent = (tapperData.energy / tapperData.max_energy) * 100;
+            document.getElementById('energy-bar').style.width = `${percent}%`;
+            document.getElementById('energy-bar').style.background = percent < 20 ? '#ff4444' : '#00ff88';
+        }
+
+        // Обработка клика/тапа
+        document.getElementById('pigeon-container')?.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            tapPigeon();
+        });
+
+        function tapPigeon() {
+            if (tapperData.energy < 1) return;
+            
+            tapperData.balance += tapperData.tap_power;
+            tapperData.energy -= 1;
+            updateTapperUI();
+            
+            const img = document.getElementById('pigeon-img');
+            img.classList.remove('tap-anim');
+            void img.offsetWidth; 
+            img.classList.add('tap-anim');
+            
+            if (!window.tapTimeout) {
+                window.tapTimeout = setTimeout(() => {
+                    syncTapper();
+                    window.tapTimeout = null;
+                }, 1000);
+            }
+        }
+
+        async function syncTapper() {
+            if (!user) return;
+            try {
+                await fetch(`${API_BASE_URL}/api/tapper/update`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
+                    body: JSON.stringify({
+                        user_id: user.id,
+                        balance: tapperData.balance,
+                        energy: tapperData.energy,
+                        max_energy: tapperData.max_energy,
+                        tap_power: tapperData.tap_power,
+                        passive_income: tapperData.passive_income
+                    })
+                });
+            } catch(e) { console.error(e); }
+        }
+
+        async function withdrawTapper() {
+            if (tapperData.balance <= 0) return alert("Нечего выводить!");
+            
+            const amount = tapperData.balance;
+            tapperData.balance = 0;
+            updateTapperUI();
+            await syncTapper();
+            
+            updateBalanceOnServer(user.id, amount, () => {
+                fetch(`${API_BASE_URL}/api/balance/${user.id}?v=${Date.now()}`, { headers: { 'ngrok-skip-browser-warning': 'true' } })
+                .then(r => r.json()).then(d => { casinoBalance = d.balance; updateAllBalances(); });
+            });
+            
+            alert(`Выведено ${amount} звезд в баланс бота!`);
+        }
+
+        async function upgradeTapper(type) {
+            if (type === 'tap') {
+                if (tapperData.balance < tapperPrices.tap) return alert("Недостаточно монет!");
+                tapperData.balance -= tapperPrices.tap;
+                tapperData.tap_power += 1;
+                tapperPrices.tap = Math.floor(tapperPrices.tap * 1.5);
+            } else if (type === 'passive') {
+                if (tapperData.balance < tapperPrices.passive) return alert("Недостаточно монет!");
+                tapperData.balance -= tapperPrices.passive;
+                tapperData.passive_income += 100; // +100 в час
+                tapperPrices.passive = Math.floor(tapperPrices.passive * 1.5);
+            }
+            updateTapperUI();
+            await syncTapper();
         }
 
         // --- СЛОТЫ ---
@@ -653,7 +811,7 @@
         // ==================== КОСМИЧЕСКИЙ ШУТЕР ====================
         
         let sCanvas, sCtx;
-        let sWidth = 800, sHeight = 600; // Базовые размеры логики
+        let sWidth = 800, sHeight = 600; 
         let sScore = 0, sWave = 1;
         let sMoney = parseInt(localStorage.getItem('shooter_money')) || 0;
         let sAchievements = JSON.parse(localStorage.getItem('shooter_achievements')) || [];
@@ -684,7 +842,6 @@
             shooterApplyShipStats();
             shooterUpdateUI();
             
-            // Обработка мыши и тача
             sCanvas.addEventListener('mousedown', () => sIsMouseDown = true);
             sCanvas.addEventListener('mouseup', () => sIsMouseDown = false);
             sCanvas.addEventListener('mousemove', (e) => {
@@ -1047,7 +1204,6 @@
                 sCtx.strokeStyle='#fff'; sCtx.strokeRect(sWidth/2 - 200, 20, 400, 20);
             }
 
-            // ХП В ЛЕВОМ НИЖНЕМ УГЛУ
             const hpY = sHeight - 40;
             sCtx.fillStyle='#333'; sCtx.fillRect(20, hpY, 200, 20);
             sCtx.fillStyle='#00ff88'; sCtx.fillRect(20, hpY, (Math.max(0,sPlayer.hp)/sPlayer.maxHp)*200, 20);
